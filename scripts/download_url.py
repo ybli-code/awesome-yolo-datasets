@@ -374,13 +374,25 @@ def resolve_google_drive(url):
 
     opener = urllib.request.build_opener(_NoRedirect())
 
-    with opener.open(req, timeout=60) as resp:
+    try:
 
-        status = resp.status
+        with opener.open(req, timeout=60) as resp:
 
-        headers = dict(resp.headers)
+            status = resp.status
 
-        body = resp.read(2 * 1024 * 1024).decode(errors="ignore")
+            headers = dict(resp.headers)
+
+            body = resp.read(2 * 1024 * 1024).decode(errors="ignore")
+
+    except urllib.error.HTTPError as e:
+
+        # _NoRedirect 下 3xx 会抛 HTTPError，从异常对象取状态/头/体
+
+        status = e.code
+
+        headers = dict(e.headers)
+
+        body = e.read(2 * 1024 * 1024).decode(errors="ignore")
 
 
 
