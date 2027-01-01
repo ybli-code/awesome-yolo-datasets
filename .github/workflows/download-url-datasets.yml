@@ -39,6 +39,7 @@ jobs:
         env:
           BAIDU_ACCESS_TOKEN: ${{ secrets.BAIDU_ACCESS_TOKEN }}
           QUARK_COOKIE: ${{ secrets.QUARK_COOKIE }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           TENCENT_TOKEN: ${{ secrets.TENCENT_TOKEN }}
           FILE_ID: ${{ secrets.FILE_ID }}
           SHEET_ID: ${{ secrets.SHEET_ID }}
