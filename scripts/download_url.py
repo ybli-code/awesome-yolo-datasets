@@ -10,6 +10,7 @@ GitHub Actions: 通用URL数据集下载 → 网盘上传（百度/夸克自动�
 import os
 import sys
 import json
+import io
 import time
 import hashlib
 import shutil
@@ -702,16 +703,45 @@ def export_samples(zip_path, safe_title, want=8):
                      if n.lower().endswith((".jpg", ".jpeg", ".png", ".bmp", ".webp"))]
             names = [n for n in names
                      if "/labels/" not in n and not n.startswith("__MACOSX")]
+            picked = []
+            if names:
+                names.sort()
+                step = max(1, len(names) // want)
+                picked = names[::step][:want]
+                for i, n in enumerate(picked):
+                    ext = os.path.splitext(n)[1].lower() or ".jpg"
+                    with z.open(n) as src, open(os.path.join(out, f"{i:02d}{ext}"), "wb") as dst:
+                        dst.write(src.read())
+            else:
+                # 嵌套 zip（如 ModelScope images.zip/train.zip）：下钻内层抽样张
+                inner = [n for n in z.namelist()
+                         if n.lower().endswith(".zip") and not n.startswith("__MACOSX")]
+                inner.sort()
+                per = max(1, want // max(1, len(inner))) if inner else 0
+                cnt = 0
+                for iz in inner:
+                    with z.open(iz) as f:
+                        data = f.read()
+                    try:
+                        with zipfile.ZipFile(io.BytesIO(data)) as zi:
+                            inames = [n for n in zi.namelist()
+                                      if n.lower().endswith((".jpg", ".jpeg", ".png", ".bmp", ".webp"))
+                                      and "/labels/" not in n and not n.startswith("__MACOSX")]
+                            inames.sort()
+                            step2 = max(1, len(inames) // max(per, 1)) if inames else 1
+                            for n in inames[::step2][:per]:
+                                ext = os.path.splitext(n)[1].lower() or ".jpg"
+                                with zi.open(n) as s2, open(os.path.join(out, f"{cnt:02d}{ext}"), "wb") as d2:
+                                    d2.write(s2.read())
+                                cnt += 1
+                    except zipfile.BadZipFile:
+                        logger.warning(f"  内层 zip 损坏, 跳过: {iz}")
+                picked = ["(nested)"] * cnt
+                if cnt:
+                    names = ["nested_zip"]
             if not names:
                 logger.warning("  zip 内未找到图片，跳过样张导出")
                 return 0
-            names.sort()
-            step = max(1, len(names) // want)
-            picked = names[::step][:want]
-            for i, n in enumerate(picked):
-                ext = os.path.splitext(n)[1].lower() or ".jpg"
-                with z.open(n) as src, open(os.path.join(out, f"{i:02d}{ext}"), "wb") as dst:
-                    dst.write(src.read())
         meta = {"title": safe_title,
                 "zip_mb": round(os.path.getsize(zip_path) / 1048576, 1),
                 "images_in_zip": len(names),
