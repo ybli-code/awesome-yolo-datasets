@@ -402,6 +402,14 @@ def resolve_google_drive(url):
 
         logger.info("  Google Drive 重定向: %s", loc[:120])
 
+        # 大文件重定向到 drive.usercontent 下载链接, 不带 confirm 会返回 HTML 确认页
+
+        if "drive.usercontent.google.com" in loc and "confirm=" not in loc:
+
+            loc += ("&confirm=t" if "?" in loc else "?confirm=t")
+
+            logger.info("  已追加 confirm 参数: %s", loc[:120])
+
         return loc, True
 
 
@@ -1339,6 +1347,18 @@ def process_one(ds):
         logger.error("  下载文件不存在或为空")
 
         return False
+
+
+
+    # zip magic 校验: 防止 Google Drive 确认页 HTML 被当作 zip 上传
+
+    with open(zip_path, "rb") as _f:
+
+        if _f.read(2) != b"PK":
+
+            logger.error("  下载内容不是有效 zip(疑似 HTML 确认页), 放弃上传")
+
+            return False
 
 
 
