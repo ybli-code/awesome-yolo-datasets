@@ -172,8 +172,8 @@ def parse_ms_dataset(url):
     return (m.group(1), m.group(2)) if m else None
 
 
-def _http_json(url, timeout=60, retries=5):
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+def _http_json(url, timeout=60, retries=5, headers=None):
+    req = urllib.request.Request(url, headers=headers or {"User-Agent": "Mozilla/5.0"})
     last = None
     for attempt in range(retries):
         try:
@@ -192,7 +192,7 @@ def hf_list_files(ds):
     """HF 仓库文件清单（Link header cursor 分页；跳过 .git*/README/md5）"""
     files, url = [], f"{HF_HOST}/api/datasets/{ds}/tree/main?recursive=true&limit=1000"
     while url:
-        data, headers = _http_json(url)
+        data, headers = _http_json(url, headers=_auth_headers(HF_TOKEN))
         files += [(f["path"], f.get("size", 0)) for f in data if f.get("type") == "file"]
         m = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link", "") or "")
         url = m.group(1) if m else None
@@ -218,14 +218,36 @@ def ms_list_files(ns, name):
     return files
 
 
-def _fetch_to(url, dest, timeout=600):
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as r, open(dest, "wb") as f:
-        while True:
-            b = r.read(1024 * 1024)
-            if not b:
-                break
-            f.write(b)
+HF_TOKEN = os.environ.get("HF_TOKEN", "")
+
+
+def _auth_headers(token=None):
+    h = {"User-Agent": "Mozilla/5.0"}
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    return h
+
+
+def _fetch_to(url, dest, timeout=600, token=None):
+    """下载到本地文件；429/5xx 指数长退避重试（HF 逐文件限流兜底）"""
+    last = None
+    for attempt in range(6):
+        req = urllib.request.Request(url, headers=_auth_headers(token))
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r, open(dest, "wb") as f:
+                while True:
+                    b = r.read(1024 * 1024)
+                    if not b:
+                        break
+                    f.write(b)
+            return
+        except urllib.error.HTTPError as e:
+            last = e
+            if e.code == 429 or e.code >= 500:
+                time.sleep(min(30 * (attempt + 1), 120))
+                continue
+            raise
+    raise last
 
 
 def build_repo_zip(files, make_url, zip_path, label):
@@ -246,7 +268,7 @@ def build_repo_zip(files, make_url, zip_path, label):
         last = None
         for attempt in range(3):
             try:
-                _fetch_to(make_url(path), dest)
+                _fetch_to(make_url(path), dest, token=HF_TOKEN)
                 return path, dest
             except Exception as e:
                 last = e
@@ -254,7 +276,8 @@ def build_repo_zip(files, make_url, zip_path, label):
         raise RuntimeError(f"下载失败 {path}: {last}")
 
     okmap = {}
-    with concurrent.futures.ThreadPoolExecutor(8) as ex:
+    workers = 4 if label.startswith("HuggingFace") else 8
+    with concurrent.futures.ThreadPoolExecutor(workers) as ex:
         for path, dest in ex.map(grab, files):
             okmap[path] = dest
             counter["n"] += 1
